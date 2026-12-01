@@ -1,0 +1,55 @@
+/* Reuse the MV review components in h3lv.css; only speech-specific layout lives here. */
+* { box-sizing: border-box; }
+body { margin: 0; background: #1b1f26; color: #eef1f5; font: 14px/1.45 Inter, "Microsoft YaHei", sans-serif; color-scheme: dark; }
+button, input, select, textarea { font: inherit; }
+[hidden] { display: none !important; }
+.fmh3talk-page { width: 100%; min-height: 100vh; }
+.fmh3talk-header .fmh3lv-status { white-space: pre-line; }
+.fmh3talk-header .fmh3lv-notice { margin: 3px 0 8px; }
+.fmh3talk-framed .fmh3talk-standalone-title { display: none; }
+.fmh3talk-framed .fmh3talk-header { padding-top: 0; }
+.fmh3talk-host-panel { display: flex; flex-direction: column; overflow: hidden; }
+.fmh3talk-host-header { flex: none; padding-bottom: 0; border-bottom: 0; }
+.fmh3talk-host-header .fmh3lv-project-row { margin-bottom: 0; }
+.fmh3talk-host-header select { min-width: 0; width: min(660px, 66vw); font: inherit; }
+.fmh3talk-host-frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; background: #1b1f26; }
+.fmh3talk-error { margin: 5px 0 8px; color: #ffb1a5; white-space: pre-wrap; }
+.fmh3talk-error:empty { display: none; }
+.fmh3talk-seams { margin-top: 10px; color: #ffbf7a; font-size: 12px; }
+.fmh3talk-seams ul { margin: 6px 0 0; padding-left: 22px; }
+.fmh3talk-reference-body { display: flex; gap: 20px; align-items: start; }
+.fmh3talk-reference-body img { max-width: 260px; max-height: 250px; object-fit: contain; border-radius: 6px; }
+.fmh3talk-segment .fmh3lv-summary-main { gap: 12px; }
+.fmh3talk-segment-body { display: grid; grid-template-columns: minmax(0,1fr) 316px; gap: 22px; align-items: start; }
+.fmh3talk-segment-top, .fmh3talk-prompt-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.fmh3talk-end-label { display: flex; align-items: center; gap: 8px; color: #aeb8c6; font-size: 12px; }
+.fmh3talk-end-label input { width: 104px; }
+.fmh3talk-segment audio { width: 100%; height: 34px; }
+.fmh3talk-prompt-heading { margin: 12px 0 7px; }
+.fmh3talk-segment-prompt { min-height: 210px; margin-bottom: 9px; }
+.fmh3talk-versions { margin-top: 12px; font-size: 12px; color: #aeb8c6; }
+.fmh3talk-versions details { margin: 9px 0; }
+.fmh3talk-versions summary { cursor: pointer; }
+.fmh3talk-versions textarea { margin-top: 7px; min-height: 140px; }
+.fmh3talk-preview-select { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 12px; color: #aeb8c6; }
+.fmh3talk-preview-select select { flex: 1; min-width: 0; padding: 6px; background: #11151c; color: #eef1f5; border: 1px solid #566274; border-radius: 6px; }
+.fmh3talk-segment .fmh3lv-segment-preview video { height: 292px; }
+.fmh3talk-segment .segment-run { margin-top: 12px; }
+.fmh3talk-redo-help { margin: 8px 0 0; }
+.fmh3talk-empty-preview { min-height: 300px; display: grid; place-items: center; border: 1px dashed #465263; border-radius: 8px; color: #8795a8; background: #171c23; }
+.fmh3talk-settings { margin: 16px 0; padding: 12px 14px; border: 1px solid #3f4855; border-radius: 8px; background: #20252d; }
+.fmh3talk-settings summary { cursor: pointer; color: #b9c4d2; }
+.fmh3talk-settings p { white-space: pre-line; overflow-wrap: anywhere; margin: 8px 0 0; }
+.fmh3talk-page input, #recover-index { padding: 6px 9px; border: 1px solid #566274; border-radius: 6px; background: #11151c; color: #edf1f7; }
+#recover-index { width: 90px; } #recover-id { width: min(260px, 100%); }
+body.fmh3talk-standalone { padding: 2vh 3vw; background: rgba(0,0,0,.7); }
+.fmh3talk-standalone .fmh3talk-page { width: min(1440px,100%); min-height: 96vh; margin: auto; border: 1px solid #4b5666; border-radius: 12px; overflow: clip; background: #1b1f26; }
+@media (max-width:900px) {
+  .fmh3talk-host-header select { width: min(660px, 65vw); }
+  .fmh3talk-header .fmh3lv-actions { gap: 5px; }
+  .fmh3talk-reference-body { flex-direction: column; }
+  .fmh3talk-segment-body { grid-template-columns: 1fr; gap: 16px; }
+  .fmh3talk-segment .fmh3lv-segment-preview video { height: 260px; }
+  body.fmh3talk-standalone { padding: 0; }
+  .fmh3talk-standalone .fmh3talk-page { border: 0; border-radius: 0; }
+}
