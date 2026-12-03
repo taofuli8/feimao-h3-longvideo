@@ -1,8 +1,10 @@
 # Feimao H3 Long Video（肥猫二次开发版）
 
-MiniMax H3 Ref2VA 长音频分段生成插件的**本地化二次开发版本**。保留上游项目的分段审核、预览、单段重做与合并能力，移除 RunningHub 的界面入口，节点、路由、存储键、前端样式与示例工作流全部改成肥猫自己的体系。
+> **这是二次开发版本，不是原项目。**
+>
+> 本仓库基于 [Zzz1phyrf/ComfyUI-H3-LongVideo](https://github.com/Zzz1phyrf/ComfyUI-H3-LongVideo) 二次开发。上游是像素幻想 Lab 的 MiniMax H3 长视频分段插件，分段审核、预览、单段重做、合并和错误日志都来自原项目。肥猫（taofuli8）在这个基础上做了本地化改造。请把它当作派生作品使用，不要把它当成上游的官方版本，也不能用它代替上游仓库。本版本不再提供 RunningHub 云端执行入口。
 
-> 上游项目：[Zzz1phyrf/ComfyUI-H3-LongVideo](https://github.com/Zzz1phyrf/ComfyUI-H3-LongVideo)。本仓库是独立二次开发版本，不是上游仓库的替代品，也不再提供云端执行入口。
+MiniMax H3 Ref2VA 长音频分段生成插件的本地化二次开发。保留上游的分段审核、预览、单段重做与合并，节点、路由、存储键、前端样式和示例工作流改成肥猫自己的体系。
 
 ## 这个版本改了什么
 
@@ -74,4 +76,4 @@ MiniMax H3 Ref2VA 长音频分段生成插件的**本地化二次开发版本**�
 
 ## 来源与致谢
 
-基于 [Zzz1phyrf/ComfyUI-H3-LongVideo](https://github.com/Zzz1phyrf/ComfyUI-H3-LongVideo) 二次开发。原始分段控制、预览、合并与错误日志机制来自上游项目；本地化、工作流整理与提示词交互改动见 `CHANGELOG.md` 顶部的肥猫二次开发记录。
+再次说明：本仓库是二次开发，来源见文首。原始分段控制、预览、合并与错误日志机制来自 [Zzz1phyrf/ComfyUI-H3-LongVideo](https://github.com/Zzz1phyrf/ComfyUI-H3-LongVideo)；本地化、工作流整理与提示词交互改动见 `CHANGELOG.md` 顶部的肥猫二次开发记录，来源与改动范围另见 [ATTRIBUTION.md](ATTRIBUTION.md)。
