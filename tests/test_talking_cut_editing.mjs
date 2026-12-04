@@ -44,6 +44,23 @@ test('actual drag handler cannot leave the screenshot off-grid cut in the draft'
   valid(rows.slice(0,-1).map(r=>Number(r.end.value)),39.340417);
 });
 
+test('switching project asks to discard unsaved edits and then reloads the panel',async()=>{
+  const start=panel.indexOf('      select.onchange=async()=>{');
+  assert.ok(start>=0,'project switch must offer a way out of unsaved drafts');
+  const end=panel.indexOf('\n      };',start)+'\n      };'.length;
+  const code=panel.slice(start,end);
+  for(const answer of [false,true]) {
+    let asked=0,changed=0,discarded=0;
+    const select={value:'new',__h3talkOriginalChange:()=>changed++};
+    const win={h3talkHasUnsavedChanges:()=>true,h3talkDiscardChanges:()=>discarded++,
+      parent:{comfyAPI:{app:{app:{h3lvConfirmDialog:async()=>{asked++;return answer;}}}}}};
+    const change=Function('window','select','pid',code+';return select.onchange;')(win,select,'old');
+    await change();
+    assert.equal(asked,1);assert.equal(changed,Number(answer));assert.equal(discarded,Number(answer));
+    assert.equal(select.value,answer?'new':'old');
+  }
+});
+
 test('close can discard unsaved edits, cancel retains them, pending save blocks close',async()=>{
   const start=panel.indexOf('  async function closePanel(');
   assert.ok(start>=0,'close must offer a way out of invalid unsaved drafts');

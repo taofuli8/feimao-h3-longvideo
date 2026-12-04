@@ -56,13 +56,17 @@ test('detail peaks retain silence, negative samples and both channels',()=>{
 test('late-segment selection, fine drag and stale detail requests',async()=>{
   const ctx=new Proxy({}, {get:(_,name)=>name==='measureText'?()=>({width:36}):()=>{}});
   class Node {
-    children=[]; value='0';
-    append(n){this.children.push(n);} before(n){this.tools=n;} after(n){this.afterNode=n;}
+    children=[]; value='0'; style={}; hidden=false;
+    append(...nodes){this.children.push(...nodes);} before(n){this.tools=n;} after(n){this.afterNode=n;}
     setAttribute(){} addEventListener(name,fn){this[name]=fn;}
     getBoundingClientRect(){return {left:0,width:1000};} getContext(){return ctx;}
     setPointerCapture(){} hasPointerCapture(){return false;}
+    contains(){return false;} remove(){this.removed=true;}
   }
-  globalThis.document={createElement:()=>new Node()};globalThis.window={devicePixelRatio:1};
+  globalThis.document={createElement:()=>new Node(),body:new Node(),
+    addEventListener(){},removeEventListener(){}};
+  globalThis.window={devicePixelRatio:1,innerWidth:1200,innerHeight:900};
+  globalThis.alert=()=>{};
   globalThis.ResizeObserver=class{observe(){} disconnect(){}};
   const canvas=new Node(),ends=Array.from({length:17},(_,i)=>Math.min((i+1)*12.3,209.1));
   let selected=0,commits=0;
@@ -84,6 +88,44 @@ test('late-segment selection, fine drag and stale detail requests',async()=>{
   assert.match(canvas.tools.children.at(-1).textContent,/精细波形/);
   canvas.disposeTimeline();assert.ok(requests[1].signal.aborted);
 });
+test('right-clicking anywhere opens a menu to add a cut, zoom and remove the nearest cut',async()=>{
+  const ctx=new Proxy({}, {get:(_,name)=>name==='measureText'?()=>({width:36}):()=>{}});
+  class Node {
+    children=[]; value='0'; style={}; hidden=false;
+    append(...nodes){this.children.push(...nodes);} before(n){this.tools=n;} after(n){this.afterNode=n;}
+    setAttribute(){} addEventListener(name,fn){this[name]=fn;}
+    getBoundingClientRect(){return {left:0,width:1000};} getContext(){return ctx;}
+    setPointerCapture(){} hasPointerCapture(){return false;}
+    contains(){return false;} remove(){this.removed=true;}
+  }
+  globalThis.document={createElement:()=>new Node(),body:new Node(),
+    addEventListener(){},removeEventListener(){}};
+  globalThis.window={devicePixelRatio:1,innerWidth:1200,innerHeight:900};
+  globalThis.alert=()=>{};
+  const canvas=new Node(),ends=[5,10,15];
+  const plan={id:'song',duration:20,max_seconds:15,segments:ends.map(()=>({}))};
+  const rows=ends.map(end=>({end:{value:String(end)}}));
+  let selected=0,removed=-1,added=-1;
+  createTimeline(canvas,()=>({plan,rows,selected,analysis:{}}),i=>selected=i,(i,t)=>rows[i].end.value=t,
+    ()=>{},()=>new Promise(()=>{}),async t=>{added=t;},async i=>{removed=i;});
+  canvas.drawTimeline();
+  const event={clientX:50+8/20*932,clientY:100,preventDefault(){this.prevented=true;}};
+  canvas.oncontextmenu(event);
+  assert.ok(event.prevented);
+  const menu=document.body.children[0];
+  assert.equal(menu.hidden,false);
+  assert.match(menu.children[0].textContent,/在此增加切线 · 8\.00s/);
+  assert.match(menu.children[2].textContent,/删除最近切点 · 10\.00s/);
+  await menu.children[0].onclick();
+  assert.ok(Math.abs(added-8)<1e-8);
+  canvas.oncontextmenu({clientX:50+8/20*932,clientY:100,preventDefault(){}});
+  await menu.children[2].onclick();
+  assert.equal(removed,1);
+  assert.equal(menu.hidden,true);
+  canvas.disposeTimeline();
+  assert.equal(menu.removed,true);
+});
+
 test('review selection does not scroll to segment cards',async()=>{
   const source=await readFile(new URL('../web/h3lv.js',import.meta.url),'utf8');
   assert.ok(!source.includes('scrollIntoView'));

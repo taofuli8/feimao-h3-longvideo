@@ -247,7 +247,7 @@ def separate(audio, sr):
 
 
 @logged("speech_recognition")
-def run_asr(project):
+def run_asr(project, audio_name="vocals.wav"):
     import importlib.util
     import comfy.model_management as mm
     if importlib.util.find_spec("faster_whisper") is None:
@@ -258,7 +258,7 @@ def run_asr(project):
     model_root.mkdir(parents=True, exist_ok=True)
     command = [sys.executable, "-B", str(Path(__file__).with_name("worker.py")),
                "--model", "large-v3-turbo", "--download-root", str(model_root),
-               "--audio", str(audio_file(project, "vocals.wav")),
+               "--audio", str(audio_file(project, audio_name)),
                "--output", str(project/"state"/"transcript.json"), "--device", "auto"]
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
     with (project/"state"/"asr.log").open("w", encoding="utf-8") as log:

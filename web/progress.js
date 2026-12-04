@@ -36,3 +36,56 @@ export function canvasProgressText(plan, now=Date.now()/1000) {
   const text=(busy(plan) && live) || labels[plan.run_status] || plan.run_status;
   return `${text} · ${completed}/${rows.length} 段完成`;
 }
+
+// 参考图双击放大：MV 核心节点与口播核心节点共用，弹层挂在各自所在的 document。
+const zoomOverlays = new WeakMap();
+
+export function attachReferenceZoom(image, label = '') {
+  if (!image || image.dataset?.fmh3ZoomAttached) return;
+  if (image.dataset) image.dataset.fmh3ZoomAttached = '1';
+  image.style.cursor = 'zoom-in';
+  image.title = `${label ? label + ' · ' : ''}双击放大查看`;
+  image.addEventListener('dblclick', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    openReferenceZoom(image.currentSrc || image.src, label || image.alt || '参考图');
+  });
+}
+
+function openReferenceZoom(src, label) {
+  if (!src) return;
+  const doc = document;
+  zoomOverlays.get(doc)?.close();
+  const shade = doc.createElement('div');
+  shade.className = 'fmh3lv-image-zoom';
+  const figure = doc.createElement('figure');
+  figure.className = 'fmh3lv-image-zoom-figure';
+  const close = doc.createElement('button');
+  close.type = 'button';
+  close.className = 'fmh3lv-image-zoom-close';
+  close.textContent = '×';
+  close.setAttribute('aria-label', '关闭放大查看');
+  close.title = '关闭（Esc）';
+  const big = doc.createElement('img');
+  big.src = src;
+  big.alt = label;
+  const caption = doc.createElement('figcaption');
+  caption.textContent = `${label} · 点击空白处或按 Esc 关闭`;
+  figure.append(close, big, caption);
+  shade.append(figure);
+  const onKey = event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeZoom(); }
+  };
+  function closeZoom() {
+    doc.removeEventListener('keydown', onKey, true);
+    shade.remove();
+    if (zoomOverlays.get(doc)?.close === closeZoom) zoomOverlays.delete(doc);
+  }
+  shade.addEventListener('click', event => {
+    if (event.target === shade || event.target === close) closeZoom();
+  });
+  big.addEventListener('dblclick', closeZoom);
+  doc.addEventListener('keydown', onKey, true);
+  doc.body.append(shade);
+  zoomOverlays.set(doc, {close: closeZoom});
+}

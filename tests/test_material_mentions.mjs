@@ -13,6 +13,19 @@ test("image mentions follow image identity when references are reordered", () =>
   );
 });
 
+test("both @图N and <Picture N> are detected and remapped without changing their spelling", () => {
+  assert.deepEqual([...mentionedImageNumbers("<Picture 2> 是人物，图1是普通文字，<Picture 2> 再次出现")], [2]);
+  assert.deepEqual([...mentionedImageNumbers("@图1 与 <Picture 3> 混用")].sort(), [1, 3]);
+  assert.equal(
+    remapImageMentions("<Picture 1> 是人物，<Picture 3> 是环境", ["person.png", "prop.png", "room.png"], ["room.png", "person.png", "prop.png"]),
+    "<Picture 2> 是人物，<Picture 1> 是环境",
+  );
+  assert.equal(
+    remapImageMentions("@图1 是人物，<Picture 3> 是环境", ["person.png", "prop.png", "room.png"], ["room.png", "person.png", "prop.png"]),
+    "@图2 是人物，<Picture 1> 是环境",
+  );
+});
+
 test("picker insertion can replace a typed at sign", () => {
   assert.deepEqual(insertImageMention("人物来自@，环境稳定", 4, 5, 2), {
     value: "人物来自@图2，环境稳定",

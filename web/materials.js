@@ -1,7 +1,8 @@
 import { api } from "../../scripts/api.js";
 import {insertImageMention, mentionedImageNumbers, remapImageMentions} from "./material_mentions.js";
 import {shotRequestText} from './shot_request.js';
-import {attachPictureMentionMenu} from './picture_mentions.js';
+import {attachPictureMentionMenu} from './picture_mentions.js?v=picture-token-clickfix-20261204';
+import {attachReferenceZoom} from './progress.js?v=reference-zoom-20261201';
 
 function el(tag, parent, text) {
   const item = document.createElement(tag);
@@ -115,15 +116,15 @@ export function materialEditor(parent, {projectId, index = 0, refs = [], note = 
   }
   const textarea = el("textarea", shotParent); textarea.className = unified ? "fmh3lv-material-note fmh3lv-shot-request" : "fmh3lv-material-note"; textarea.value = note;
   textarea.setAttribute('aria-label', unified ? '本段怎么拍' : '默认图片说明');
-  textarea.placeholder = unified ? '例如：女人起身向左走，镜头平稳跟随。直接写即可；多图需要区分时可写 @图1是人物、@图2是环境。留空则自动安排。' : '默认图片说明（可选）：例如 @图1是人物、@图2是环境。单张图可留空。';
-  const hint = el("p", shotParent, unified ? "直接写动作和运镜即可，@图片引用可选。输入 @ 在光标处弹出可搜索菜单，↑↓ 选择、回车插入；填写后不使用导演简报，留空才自动安排；图片重排时 @引用会跟随原图。" : "输入 @ 在光标处弹出可搜索菜单，↑↓ 选择、回车插入；图片重排时引用会跟随原图。"); hint.className = "fmh3lv-help";
+  textarea.placeholder = unified ? '例如：女人起身向左走，镜头平稳跟随。直接写即可；多图需要区分时可写 <Picture 1>是人物、<Picture 2>是环境。留空则自动安排。' : '默认图片说明（可选）：例如 <Picture 1>是人物、<Picture 2>是环境。单张图可留空。';
+  const hint = el("p", shotParent, unified ? "直接写动作和运镜即可，@图片引用可选。输入 @ 在光标处弹出可搜索菜单，↑↓ 选择、回车插入；插入的是 <Picture N>，与「完整提示词」一致；填写后不使用导演简报，留空才自动安排；图片重排时引用会跟随原图。" : "输入 @ 在光标处弹出可搜索菜单，↑↓ 选择、回车插入；插入的是 <Picture N>，图片重排时引用会跟随原图。"); hint.className = "fmh3lv-help";
   let customNote = note;
   let uploading = false;
   const currentNames = () => inherited() ? defaults().refs : value;
   const currentText = () => unified ? shotRequestText(shotRequest, inherited() ? defaults().note : customNote, legacyIntent) : customNote;
   function setText(text) {if (unified) shotRequest = text; else customNote = text;}
   const mentionMenu = attachPictureMentionMenu(textarea, {
-    projectId, names: currentNames, token: position => `@图${position}`,
+    projectId, names: currentNames, token: position => `<Picture ${position}>`,
     getValue: currentText,
     setValue: text => {setText(text); textarea.value = text;},
     onChange: changed,
@@ -150,6 +151,7 @@ export function materialEditor(parent, {projectId, index = 0, refs = [], note = 
     names.forEach((name, position) => {
       const item = el("figure", list); item.className = "fmh3lv-reference-item";
       const image = el("img", item); image.src = api.apiURL(`/fmh3lv/project/${projectId}/refs/${encodeURIComponent(name)}`); image.alt = `图${position+1}`; image.loading = "lazy";
+      attachReferenceZoom(image, `图${position+1}`);
       el("figcaption", item, `图${position+1}`);
       if (linked) return;
       const tools = el("div", item); tools.className = "fmh3lv-reference-tools";
@@ -160,7 +162,7 @@ export function materialEditor(parent, {projectId, index = 0, refs = [], note = 
           const before = [...value];
           if (!step) {
             if (mentionedImageNumbers(currentText()).has(position+1) || mentionedImageNumbers(extraReferences?.()).has(position+1)) {
-              window.alert(`本段要求正在引用 @图${position+1}，请先删除该引用再移除图片。`);
+              window.alert(`本段要求正在引用 <Picture ${position+1}>，请先删除该引用再移除图片。`);
               return;
             }
             value.splice(position, 1);
@@ -197,5 +199,5 @@ export function materialEditor(parent, {projectId, index = 0, refs = [], note = 
   };
   render();
   return {refs:value, note:textarea, source:sourceSelect, renderRefs:render, shotFold,
-    getNote: () => customNote, getRequest: () => shotRequest};
+    currentNames, getNote: () => customNote, getRequest: () => shotRequest};
 }

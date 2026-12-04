@@ -85,6 +85,24 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(plan["segments"][0]["visual_type"], "environment")
         self.assertEqual(plan["segments"][0]["prompt"], preview)
 
+    def test_add_cut_keeps_legacy_visual_type_when_browser_submits_blank(self):
+        plan = sample_plan()
+        plan.update(materials_version=1, default_refs=[], default_material_note="")
+        plan["segments"][0]["visual_type"] = "scene"
+        plan["segments"][1]["visual_type"] = "narrative"
+        updates = [{
+            "end": row["end_sample"] / plan["sample_rate"],
+            "prompt": row.get("prompt", ""),
+            "brief_source": "legacy",
+            "reference_source": "default",
+            "visual_type": "",
+            "brief_matches_visual_type": True,
+        } for row in plan["segments"]]
+        result = core.edit_plan(copy.deepcopy(plan), updates, split_time=1.5)
+        self.assertEqual(result["segments"][0]["visual_type"], "environment")
+        self.assertEqual(result["segments"][1]["visual_type"], "environment")
+        self.assertEqual(result["segments"][2]["visual_type"], "atmosphere")
+
     def test_new_analysis_enables_material_editor_without_canvas_connections(self):
         import torch
         with tempfile.TemporaryDirectory() as directory:
@@ -106,6 +124,37 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(plan["default_refs"], [])
         self.assertEqual(plan["default_material_note"], "")
         self.assertEqual(plan["segments"][0]["reference_source"], "default")
+
+    def test_lyric_lines_keep_suspicious_separate_and_map_to_segments(self):
+        transcript = {"segments": [
+            {"start": 0.2, "end": 2.4, "text": "跳过花"},
+            {"start": 2.6, "end": 5.0, "text": "惹了白"},
+            {"start": 5.2, "end": 7.0, "text": "啦" * 15, "suspicious": True},
+        ], "words": [{"word": "跳", "start": 0.2, "end": 0.5}]}
+        lyrics = core.lyric_lines(transcript)
+        self.assertEqual([line["text"] for line in lyrics["phrases"]], ["跳过花", "惹了白"])
+        self.assertEqual([line["text"] for line in lyrics["suspicious"]], ["啦" * 15])
+        self.assertEqual(lyrics["protected_words"][0]["text"], "跳")
+        self.assertEqual(core.segment_lyric_texts(lyrics, [0, 3, 10]), ["跳过花", "惹了白"])
+
+    def test_manual_lyric_recognition_is_wired(self):
+        routes_source = (ROOT / "routes.py").read_text(encoding="utf-8")
+        self.assertIn('@routes.post("/fmh3lv/project/{project_id}/recognize-lyrics")', routes_source)
+        script = (ROOT / "web" / "h3lv.js").read_text(encoding="utf-8")
+        self.assertIn('actionButton(controls, "识别歌词"', script)
+        self.assertIn("renderLyrics()", script)
+        css = (ROOT / "web" / "h3lv.css").read_text(encoding="utf-8")
+        self.assertIn(".fmh3lv-lyric-item", css)
+
+    def test_lyric_context_menu_adds_cut_at_line_start_or_end(self):
+        script = (ROOT / "web" / "h3lv.js").read_text(encoding="utf-8")
+        css = (ROOT / "web" / "h3lv.css").read_text(encoding="utf-8")
+        self.assertIn("item.oncontextmenu = event =>", script)
+        self.assertIn("增加前分割线 · ${Number(line.start).toFixed(2)}s", script)
+        self.assertIn("增加后分割线 · ${Number(line.end).toFixed(2)}s", script)
+        self.assertIn('const time = Number(side === "before" ? line.start : line.end);', script)
+        self.assertIn("await saveDraft(time);", script)
+        self.assertIn(".fmh3lv-lyric-menu", css)
 
     def test_reveal_file_opens_windows_explorer_on_exact_output(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -966,6 +1015,29 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(labels, ["画面任务", "声音关系", "开场构图", "主体动作", "镜头运动", "结束构图"])
         self.assertEqual(core.validate_segment_brief(prompt), prompt.strip())
 
+    def test_legacy_two_field_brief_does_not_block_adding_cut(self):
+        plan = sample_plan()
+        legacy = ("画面任务：人物正面演唱对口型\n"
+                  "声音关系：人物在本段可辨识人声处同步演唱口型\n"
+                  "参考图：口型1.png\n")
+        for row in plan["segments"]:
+            row["prompt"] = legacy
+            row["brief_source"] = "manual"
+        updates = [dict(row) for row in plan["segments"]]
+        result = core.edit_plan(copy.deepcopy(plan), updates, split_time=5.0)
+        self.assertEqual(len(result["segments"]), 4)
+
+    def test_legacy_visual_types_are_normalized_for_cut_edits(self):
+        plan = sample_plan()
+        plan.update(materials_version=1, default_refs=[], default_material_note="")
+        plan["segments"][0]["visual_type"] = "scene"
+        plan["segments"][1]["visual_type"] = "narrative"
+        updates = [{"end": row["end"], "prompt": row["prompt"],
+                    "visual_type": row.get("visual_type"), "reference_source": "default",
+                    "brief_matches_visual_type": True} for row in plan["segments"]]
+        result = core.edit_plan(plan, updates, split_time=5.0)
+        self.assertEqual(len(result["segments"]), 4)
+
     def test_long_intro_marks_every_covered_segment_as_atmosphere(self):
         plan = sample_plan()
         plan["audio_structure"] = {"sections": [{"start": 0, "end": 20, "kind": "intro",
@@ -1575,6 +1647,15 @@ class ReferenceImageTests(unittest.TestCase):
         self.assertEqual(core.fingerprint(plan), original)
         plan["segments"][0]["material_note"] = "图1是人物。"
         self.assertNotEqual(core.fingerprint(plan), original)
+
+    def test_picture_mention_picker_dismisses_on_outside_click_and_escape(self):
+        source = (ROOT/"web"/"picture_mentions.js").read_text(encoding="utf-8")
+        self.assertIn('document.addEventListener("pointerdown", onDocumentPointerDown, true)', source)
+        self.assertIn('!picker.contains(event.target)', source)
+        self.assertIn('document.addEventListener("keydown", onDocumentKeyDown, true)', source)
+        self.assertIn('event.key !== "Escape" || picker.hidden', source)
+        self.assertIn('document.removeEventListener("pointerdown", onDocumentPointerDown, true)', source)
+        self.assertIn('document.removeEventListener("keydown", onDocumentKeyDown, true)', source)
 
     def test_review_exposes_per_segment_reference_uploads(self):
         script = (ROOT/"web"/"h3lv.js").read_text(encoding="utf-8")

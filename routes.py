@@ -2,24 +2,32 @@ import asyncio
 import copy
 import io
 import json
+import math
 from pathlib import Path
 import re
 import shutil
+import uuid
 
 from . import controller
 from . import director_rules
 from .diagnostics import download_log, download_report, record_error, record_event
 from .workflow_errors import failure_report
-from .core import (LOCK, REFERENCE_MIRROR_ROOT, UNSET, archive_take, audio_file, edit_plan, fingerprint, inside, preview_bounds,
-                   output_preview, project_path, read_plan, read_project_transcript,
-                   preview_segment_brief, reference_directory, remove_reference,
-                   request_regeneration, segmentation,
+from .core import (LOCK, REFERENCE_MIRROR_ROOT, UNSET, archive_take, audit_asr_transcript, audio_file, edit_plan, fingerprint, inside,
+                   lyric_lines, preview_bounds, output_preview, project_path, read_plan, read_project_transcript,
+                   preview_segment_brief, project_waveform, reference_directory, remove_reference,
+                   request_regeneration, segmentation, segment_lyric_texts, segment_suspicious_texts,
                    state_file, store_reference, write_plan)
-from .nodes import data_root, final_root, rules_path
+from .nodes import data_root, final_root, rules_path, run_asr
 from .storage import comfy_output, final_file, project_plans
 from .mv_rh import pending, require_settled
 
 RANGE_HEADER = re.compile(r"\s*bytes=(\d*)-(\d*)\s*")
+
+
+def write_json_atomic(path, value):
+    temp = path.with_name(f".{path.name}-{uuid.uuid4().hex}.tmp")
+    temp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp.replace(path)
 
 
 def generation_settings(root, project_id):
@@ -391,8 +399,72 @@ def register_routes():
                                    "旧项目诊断数据为打开面板时临时计算；不会改写原分段。"))
                 return value
             result = await asyncio.to_thread(legacy_analysis)
+        waveform = result.get("waveform")
+        if not (isinstance(waveform, dict) and waveform.get("original")):
+            rebuilt = await asyncio.to_thread(project_waveform, directory)
+            if rebuilt:
+                result["waveform"] = rebuilt
+                write_json_atomic(path, result)
         result["available"] = True
         return web.json_response(result)
+
+    @routes.post("/fmh3lv/project/{project_id}/recognize-lyrics")
+    @endpoint
+    async def recognize_lyrics(request):
+        root, pid = data_root(), request.match_info["project_id"]
+        directory = project_path(root, pid)
+        plan = read_plan(root, pid)
+        if plan.get("run_status") in ("running", "pausing", "stopping", "merging"):
+            raise ValueError("生成任务运行中，请等待任务结束再识别歌词。")
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        sr = float(plan.get("sample_rate") or 0) or 1.0
+        duration = float(plan.get("duration") or 0)
+        if not duration and plan.get("segments"):
+            duration = float(plan["segments"][-1]["end_sample"]) / sr
+        boundaries = [0.0]
+        draft = payload.get("segments") if isinstance(payload, dict) else None
+        if isinstance(draft, list) and draft:
+            if len(draft) != len(plan["segments"]):
+                raise ValueError("草稿分段与已保存分段不一致，请先保存修改。")
+            previous = 0.0
+            for item in draft:
+                try:
+                    value = float(item.get("end"))
+                except (TypeError, ValueError, AttributeError):
+                    raise ValueError("草稿切点时间无效。") from None
+                if not math.isfinite(value) or value <= previous or (duration and value > duration + 0.01):
+                    raise ValueError("草稿切点时间无效，请检查时间轴。")
+                previous = value
+                boundaries.append(min(value, duration) if duration else value)
+        else:
+            boundaries.extend(float(row["end_sample"]) / sr for row in plan["segments"])
+        transcript = await asyncio.to_thread(run_asr, directory)
+        transcript = audit_asr_transcript(transcript, duration)
+        write_json_atomic(state_file(directory, "transcript.json"), transcript)
+        lyrics = lyric_lines(transcript)
+        saved_boundaries = [0.0] + [float(row["end_sample"]) / sr for row in plan["segments"]]
+        saved_texts = segment_lyric_texts(lyrics, saved_boundaries)
+        saved_suspicious = segment_suspicious_texts(lyrics, saved_boundaries)
+        for row, text, suspicious in zip(plan["segments"], saved_texts, saved_suspicious):
+            row["text"] = text
+            row["asr_suspicious_text"] = suspicious
+            row["vocal_state"] = "含识别人声" if text else "人声状态不确定"
+        write_plan(root, plan)
+        analysis_path = state_file(directory, "analysis.json")
+        if analysis_path.is_file():
+            analysis = json.loads(analysis_path.read_text(encoding="utf-8"))
+            analysis["phrases"] = lyrics["phrases"]
+            analysis["protected_words"] = lyrics["protected_words"]
+            analysis["asr_suspicions"] = list(transcript.get("suspicious_segments") or [])
+            write_json_atomic(analysis_path, analysis)
+        return web.json_response({
+            "phrases": lyrics["phrases"], "protected_words": lyrics["protected_words"],
+            "suspicious": lyrics["suspicious"],
+            "segment_texts": segment_lyric_texts(lyrics, boundaries),
+            "model": transcript.get("model") or ""})
 
     @routes.post("/fmh3lv/project/{project_id}/edit")
     @endpoint

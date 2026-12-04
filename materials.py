@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def effective(plan, row, directory=None, require=False):
-    from .core import normalize_reference_names
+    from .core import normalize_reference_names, normalize_visual_type
     source = row.get('reference_source', 'custom' if row.get('refs') else 'default')
     if source not in ('default', 'custom'):
         raise ValueError('参考图来源无效。')
@@ -14,9 +14,10 @@ def effective(plan, row, directory=None, require=False):
     if 'shot_request' in row:
         note = row['shot_request']
     names = normalize_reference_names(names, directory)
-    kind = row.get('visual_type', 'performance')
+    kind = normalize_visual_type(row.get('visual_type'), 'performance')
     if kind not in ('performance', 'atmosphere', 'environment'):
         raise ValueError('画面类型无效。')
+    row['visual_type'] = kind
     if require and not names:
         raise ValueError('本段没有有效参考图，请上传默认图或本段自定义图。')
     return {'refs': names, 'material_note': str(note).strip(), 'visual_type': kind}

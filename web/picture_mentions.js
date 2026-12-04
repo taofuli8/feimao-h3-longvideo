@@ -53,8 +53,27 @@ export function attachPictureMentionMenu(textarea, options) {
   document.body.append(picker);
   let range = null, query = "", filtered = [], active = 0;
 
+  // While the picker is open, clicking anywhere outside it (including another
+  // part of the prompt editor) or pressing Esc dismisses the @ state.
+  function onDocumentPointerDown(event) {
+    if (!picker.hidden && !picker.contains(event.target)) close();
+  }
+  function onDocumentKeyDown(event) {
+    if (event.key !== "Escape" || picker.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  }
+  function show() {
+    picker.hidden = false;
+    document.addEventListener("pointerdown", onDocumentPointerDown, true);
+    document.addEventListener("keydown", onDocumentKeyDown, true);
+    place();
+  }
   function close() {
     picker.hidden = true;
+    document.removeEventListener("pointerdown", onDocumentPointerDown, true);
+    document.removeEventListener("keydown", onDocumentKeyDown, true);
     range = null; query = ""; filtered = []; active = 0;
   }
   function updateFiltered() {
@@ -87,15 +106,33 @@ export function attachPictureMentionMenu(textarea, options) {
         const label = document.createElement("span");
         label.textContent = `图${item.position + 1} · ${makeToken(item.position + 1)}`;
         choice.append(image, label);
-        choice.onclick = () => insert(item.position);
+        // Pick on pointerdown, not click: clicking the menu blurs the textarea,
+        // and the delayed blur-close can hide the picker before "click" fires.
+        // preventDefault keeps focus in the editor; the guard avoids a second
+        // insert if the browser also emits a click for the same press.
+        let handled = false;
+        const pick = event => {
+          if (handled) return;
+          handled = true;
+          event?.preventDefault?.();
+          insert(item.position);
+        };
+        choice.onpointerdown = pick;
+        choice.onclick = pick;
         picker.append(choice);
       });
     }
-    picker.hidden = false;
-    place();
+    show();
   }
   function insert(position) {
-    const current = String(read() || "");
+    // The textarea is the live source of truth. getValue() may be backed by an
+    // external variable ("本段怎么拍" keeps text in shotRequest) whose own
+    // input listener runs after this module's listener, so read() can lag by
+    // one keystroke. Sync it first, otherwise the inserted token lands at the
+    // wrong offset (or drops the just-typed @).
+    const live = String(textarea.value || "");
+    if (live !== String(read() || "")) write(live);
+    const current = live;
     const r = range || {start: textarea.selectionStart, end: textarea.selectionEnd};
     const left = Math.max(0, Math.min(r.start, current.length));
     const right = Math.max(left, Math.min(r.end, current.length));
@@ -117,12 +154,17 @@ export function attachPictureMentionMenu(textarea, options) {
   }
   textarea.addEventListener("input", () => {
     const cursor = textarea.selectionStart;
-    const before = String(read() || "").slice(0, cursor);
+    // Caret detection must use the live DOM value, not read(): for the
+    // "本段怎么拍" editor read() is fed by shotRequest, which is updated by a
+    // later oninput handler. Using read() here makes the freshly typed "@"
+    // invisible and the picker never opens.
+    const live = String(textarea.value || "");
+    const before = live.slice(0, cursor);
     const match = before.match(/@([^\s@<>]*)$/);
     if (match && !picker.hidden) {
       range = {start: cursor - match[0].length, end: cursor};
       query = match[1]; updateFiltered(); render();
-    } else if (cursor > 0 && String(read() || "")[cursor - 1] === "@") {
+    } else if (cursor > 0 && live[cursor - 1] === "@") {
       open(true);
     } else close();
   });
@@ -136,7 +178,10 @@ export function attachPictureMentionMenu(textarea, options) {
       return;
     }
   });
-  textarea.addEventListener("blur", () => setTimeout(close, 120));
+  // No blur-close here: clicking a choice blurs the textarea before "click"
+  // fires, and a delayed close used to hide the picker mid-click. Outside
+  // clicks are already handled by onDocumentPointerDown (capture phase), and
+  // Escape is handled by onDocumentKeyDown.
   textarea.addEventListener("scroll", () => {if (!picker.hidden) place();});
   window.addEventListener("resize", () => {if (!picker.hidden) place();});
   return {close, open};

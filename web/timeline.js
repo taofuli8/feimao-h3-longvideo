@@ -85,11 +85,26 @@ export function alignAnchoredCuts(cuts, duration) {
 
 export function createTimeline(canvas, getState, onSelect, onMove, onCommit, loadDetail, onSplit, onRemove) {
   let project = null, view = {start: 0, span: 1}, dragIndex = -1, changed = false;
-  let hover = null, pan = null, detail = null, detailKey = "", detailStatus = "";
+  let hover = null, hoverCut = -1, pan = null, detail = null, detailKey = "", detailStatus = "";
   let timer = null, controller = null, disposed = false;
   const toolbar = document.createElement("div");
   toolbar.className = "fmh3lv-timeline-tools";
   canvas.before(toolbar);
+  const cutMenu = document.createElement('div');
+  cutMenu.className = 'fmh3lv-cut-menu';
+  cutMenu.hidden = true;
+  document.body.append(cutMenu);
+  const addCutItem = document.createElement('button');
+  addCutItem.type = 'button'; addCutItem.className = 'fmh3lv-lyric-menu-item';
+  addCutItem.textContent = '在此增加切线';
+  const zoomCutItem = document.createElement('button');
+  zoomCutItem.type = 'button'; zoomCutItem.className = 'fmh3lv-lyric-menu-item';
+  zoomCutItem.textContent = '放大到此时附近';
+  const removeCutItem = document.createElement('button');
+  removeCutItem.type = 'button'; removeCutItem.className = 'fmh3lv-lyric-menu-item is-danger';
+  removeCutItem.textContent = '删除切点';
+  cutMenu.append(addCutItem, zoomCutItem, removeCutItem);
+  let cutMenuIndex = -1, cutMenuTime = 0, cutMenuBusy = false;
   const button = (label, action) => {
     const node = document.createElement("button");
     node.type = "button"; node.className = "fmh3lv-button"; node.textContent = label;
@@ -147,7 +162,7 @@ export function createTimeline(canvas, getState, onSelect, onMove, onCommit, loa
   navigation.oninput = () => setView(Number(navigation.value), view.span);
   const hint = document.createElement("div");
   hint.className = "fmh3lv-help";
-  hint.textContent = "双击波形放大附近；Ctrl / ⌘ + 滚轮缩放；Shift + 滚轮横移。拖动彩色切点线调整，普通滚轮滚动页面。"+
+  hint.textContent = "双击波形放大附近；Ctrl / ⌘ + 滚轮缩放；Shift + 滚轮横移。任意位置右键可增加切线、放大或删除切线；鼠标贴近彩色切点线会变成左右箭头，按住即可拖动调整。普通滚轮滚动页面。"+
     (onSplit ? (getState().anchorCuts
       ? " 单击波形或输入秒数增加切点；切点自动对齐可用位置，可能联动相邻切点，保存前请试听。"
       : getState().singleTrack
@@ -209,7 +224,7 @@ export function createTimeline(canvas, getState, onSelect, onMove, onCommit, loa
     if (!plan || !rows.length) return;
     if (project !== plan.id) {
       project = plan.id; view = {start: 0, span: plan.duration}; hover = null; dragIndex = -1;
-      cutSelected = -1;
+      cutSelected = -1; hoverCut = -1;
     }
     if (cutInput) {
       const minimum = getState().singleTrack ? 4 : 1/24;
@@ -280,9 +295,10 @@ export function createTimeline(canvas, getState, onSelect, onMove, onCommit, loa
       if (end < view.start || end > view.start+view.span) return;
       const row = plan.segments[index], x = xFor(end, width);
       ctx.strokeStyle = row.boundary_kind === "endpoint" ? "#9ea8b7" : row.boundary_confidence >= .8 ? "#50d890" : row.boundary_confidence >= .5 ? "#f1c45c" : "#ff7d7d";
-      ctx.lineWidth = dragIndex === index ? 4 : 2;
+      ctx.lineWidth = dragIndex === index ? 4 : (hoverCut === index ? 3 : 2);
       ctx.beginPath(); ctx.moveTo(x, g.top); ctx.lineTo(x, g.top+g.height); ctx.stroke();
-      ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.arc(x, g.top, 6, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = ctx.strokeStyle; ctx.beginPath();
+      ctx.arc(x, g.top, dragIndex === index ? 9 : (hoverCut === index ? 8 : 6), 0, Math.PI*2); ctx.fill();
       if (view.span <= 30) { ctx.font = "11px sans-serif"; ctx.fillText(`${end.toFixed(3)}s`, x+7, 18); }
     });
     if (hover !== null) {
@@ -298,9 +314,85 @@ export function createTimeline(canvas, getState, onSelect, onMove, onCommit, loa
     }
     ctx.restore();
   }
+  function onCutMenuPointerDown(event) {
+    if (!cutMenu.hidden && !cutMenu.contains(event.target)) closeCutMenu();
+  }
+  function onCutMenuKeyDown(event) {
+    if (event.key !== 'Escape' || cutMenu.hidden) return;
+    event.preventDefault(); event.stopPropagation(); closeCutMenu();
+  }
+  function closeCutMenu() {
+    cutMenu.hidden = true; cutMenuIndex = -1; cutMenuTime = 0;
+    document.removeEventListener('pointerdown', onCutMenuPointerDown, true);
+    document.removeEventListener('keydown', onCutMenuKeyDown, true);
+  }
+  function nearestCutIndex(time) {
+    const {rows} = getState();
+    let index = -1, distance = Infinity;
+    rows.slice(0, -1).forEach((row, i) => {
+      const delta = Math.abs(Number(row.end.value)-time);
+      if (delta < distance) {index = i; distance = delta;}
+    });
+    return index;
+  }
+  function openCutMenu(index, time, x, y) {
+    closeCutMenu();
+    const {rows, plan} = getState();
+    cutMenuTime = time;
+    addCutItem.hidden = !onSplit;
+    addCutItem.textContent = `在此增加切线 · ${time.toFixed(2)}s`;
+    zoomCutItem.textContent = `放大到此时附近 · ${time.toFixed(2)}s`;
+    removeCutItem.hidden = !onRemove || plan.segments.length <= 2;
+    if (index >= 0) {
+      cutMenuIndex = index;
+      removeCutItem.textContent = `删除这个切点 · ${Number(rows[index].end.value).toFixed(2)}s`;
+    } else {
+      const nearest = nearestCutIndex(time);
+      if (nearest < 0) removeCutItem.hidden = true;
+      else {
+        cutMenuIndex = nearest;
+        removeCutItem.textContent = `删除最近切点 · ${Number(rows[nearest].end.value).toFixed(2)}s`;
+      }
+    }
+    cutMenu.hidden = false;
+    const width = cutMenu.offsetWidth || 190, height = cutMenu.offsetHeight || 92;
+    cutMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
+    cutMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
+    document.addEventListener('pointerdown', onCutMenuPointerDown, true);
+    document.addEventListener('keydown', onCutMenuKeyDown, true);
+  }
+  addCutItem.onclick = async () => {
+    const time = cutMenuTime;
+    closeCutMenu();
+    if (!onSplit || cutMenuBusy) return;
+    const {rows, plan} = getState();
+    if (time <= 0 || time >= plan.duration || rows.slice(0, -1).some(row => Math.abs(Number(row.end.value)-time) < .002)) {
+      alert('这里已经有切线或超出音频范围，请换个位置右键。'); return;
+    }
+    cutMenuBusy = true;
+    try { await onSplit(time); }
+    catch (error) { alert(error.message || String(error)); }
+    finally { cutMenuBusy = false; }
+  };
+  zoomCutItem.onclick = () => {
+    const time = cutMenuTime;
+    closeCutMenu();
+    const {plan} = getState();
+    const span = Math.min(8, plan.max_seconds, plan.duration);
+    setView(time-span/2, span);
+  };
+  removeCutItem.onclick = async () => {
+    const index = cutMenuIndex;
+    closeCutMenu();
+    if (index < 0 || !onRemove || cutMenuBusy) return;
+    cutMenuBusy = true;
+    try { await onRemove(index); }
+    catch (error) { alert(error.message || String(error)); }
+    finally { cutMenuBusy = false; }
+  };
   function nearestBoundary(clientX) {
     const {rows} = getState(), rect = canvas.getBoundingClientRect();
-    let result = -1, distance = 12;
+    let result = -1, distance = 20;
     rows.slice(0, -1).forEach((row, index) => {
       const end = Number(row.end.value);
       if (end < view.start || end > view.start+view.span) return;
@@ -311,11 +403,15 @@ export function createTimeline(canvas, getState, onSelect, onMove, onCommit, loa
   }
   canvas.onpointerdown = event => {
     if (!getState().plan || event.button > 1) return;
+    closeCutMenu();
     if (event.shiftKey || event.button === 1) {
       pan = {x: event.clientX, start: view.start}; canvas.setPointerCapture(event.pointerId); return;
     }
     dragIndex = nearestBoundary(event.clientX); changed = false;
-    if (dragIndex >= 0) { canvas.setPointerCapture(event.pointerId); onSelect(dragIndex); }
+    if (dragIndex >= 0) {
+      canvas.style.cursor = 'ew-resize';
+      canvas.setPointerCapture(event.pointerId); onSelect(dragIndex);
+    }
     else {
       const {rows} = getState(), time = timeFor(event.clientX);
       const index = rows.findIndex(row => time <= Number(row.end.value));
@@ -326,6 +422,8 @@ export function createTimeline(canvas, getState, onSelect, onMove, onCommit, loa
   };
   canvas.onpointermove = event => {
     if (pan) { setView(pan.start-(event.clientX-pan.x)/Math.max(1, widthFor()-68)*view.span, view.span); return; }
+    hoverCut = nearestBoundary(event.clientX);
+    canvas.style.cursor = hoverCut >= 0 ? 'ew-resize' : 'crosshair';
     hover = timeFor(event.clientX);
     if (dragIndex >= 0) { onMove(dragIndex, hover); changed = true; }
     draw();
@@ -334,10 +432,18 @@ export function createTimeline(canvas, getState, onSelect, onMove, onCommit, loa
     const committed = dragIndex; dragIndex = -1; pan = null;
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
     if (committed >= 0 && changed) onCommit(committed);
-    changed = false; draw();
+    changed = false;
+    hoverCut = nearestBoundary(event.clientX);
+    canvas.style.cursor = hoverCut >= 0 ? 'ew-resize' : 'crosshair';
+    draw();
   };
   canvas.onpointerup = stop; canvas.onpointercancel = stop;
-  canvas.onpointerleave = () => { if (dragIndex < 0 && !pan) { hover = null; draw(); } };
+  canvas.onpointerleave = () => { if (dragIndex < 0 && !pan) { hover = null; hoverCut = -1; canvas.style.cursor = 'crosshair'; draw(); } };
+  canvas.oncontextmenu = event => {
+    if (!getState().plan || cutMenuBusy) return;
+    event.preventDefault();
+    openCutMenu(nearestBoundary(event.clientX), timeFor(event.clientX), event.clientX, event.clientY);
+  };
   canvas.ondblclick = event => {
     if (!getState().plan) return;
     const span = Math.min(8, getState().plan.max_seconds, getState().plan.duration);
@@ -354,6 +460,9 @@ export function createTimeline(canvas, getState, onSelect, onMove, onCommit, loa
   canvas.setAttribute("aria-label", getState().singleTrack ? "可缩放的口播原声波形；拖动切点调整分段" : "可缩放的原曲和人声波形；双击放大附近，拖动切点；也可使用分段结束时间输入框");
   const observer = new ResizeObserver(draw); observer.observe(canvas);
   canvas.drawTimeline = draw;
-  canvas.disposeTimeline = () => { disposed = true; clearTimeout(timer); controller?.abort(); observer.disconnect(); };
+  canvas.disposeTimeline = () => {
+    disposed = true; clearTimeout(timer); controller?.abort(); observer.disconnect();
+    closeCutMenu(); cutMenu.remove();
+  };
   return canvas;
 }

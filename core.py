@@ -172,6 +172,42 @@ def read_project_transcript(directory, plan):
     return {"segments": segments, "words": []}, True
 
 
+def lyric_lines(transcript):
+    """Return review-ready lyric timings; quarantined hallucinations stay separate."""
+    result = {"phrases": [], "protected_words": [], "suspicious": []}
+    for line in (transcript or {}).get("segments") or []:
+        text = str(line.get("text") or "").strip()
+        if not text:
+            continue
+        item = {"start": round(float(line.get("start") or 0), 3),
+                "end": round(float(line.get("end") or 0), 3), "text": text}
+        result["suspicious" if line.get("suspicious") else "phrases"].append(item)
+    for word in (transcript or {}).get("words") or []:
+        text = str(word.get("word") or "").strip()
+        if not text or word.get("suspicious"):
+            continue
+        result["protected_words"].append({
+            "start": round(float(word.get("start") or 0), 3),
+            "end": round(float(word.get("end") or 0), 3), "text": text})
+    return result
+
+
+def segment_lyric_texts(lyrics, boundaries):
+    """Associate lyric lines with segments by midpoint; boundaries are seconds."""
+    lines = (lyrics or {}).get("phrases") or []
+    return [" / ".join(line["text"] for line in lines
+                       if start <= (line["start"] + line["end"]) / 2 < end)
+            for start, end in zip(boundaries, boundaries[1:])]
+
+
+def segment_suspicious_texts(lyrics, boundaries):
+    """Quarantined ASR lines are shown per segment but never used as lyrics."""
+    lines = (lyrics or {}).get("suspicious") or []
+    return [" / ".join(line["text"] for line in lines
+                       if max(start, line["start"]) < min(end, line["end"]))
+            for start, end in zip(boundaries, boundaries[1:])]
+
+
 def write_plan(root, plan):
     with LOCK:
         directory = project_path(root, plan["id"])
@@ -233,6 +269,21 @@ def waveform_peaks(audio, bins=1200):
     peaks = [float(np.max(mono[edges[i]:edges[i+1]])) for i in range(len(edges)-1)]
     scale = np.percentile(peaks, 99) if peaks else 1
     return [round(min(1, value/max(scale, 1e-9)), 4) for value in peaks]
+
+
+def project_waveform(directory):
+    """Rebuild the full-song overview peaks from saved project audio."""
+    import soundfile as sf
+    result = {}
+    for name, key in (("source.wav", "original"), ("vocals.wav", "vocals")):
+        path = audio_file(directory, name)
+        if not path.is_file():
+            continue
+        wave, _ = sf.read(path, dtype="float32", always_2d=True)
+        peaks = waveform_peaks(wave)
+        if peaks:
+            result[key] = peaks
+    return result
 
 
 def audit_asr_transcript(transcript, duration, silence_threshold=2.0):
@@ -1200,6 +1251,7 @@ def segment_brief(plan, row, framing, ending, move, previous_frame):
 
 def preview_segment_brief(plan, index, visual_type):
     """Render one visual-type alternative without mutating the saved plan."""
+    visual_type = normalize_visual_type(visual_type)
     if visual_type not in {"performance", "atmosphere", "environment"}:
         raise ValueError("画面类型无效。")
     try:
@@ -1224,6 +1276,35 @@ def brief_text(row):
     if not note or "素材说明：" in body:
         return body
     return f"素材说明：{note}\n{body}"
+
+
+LEGACY_VISUAL_TYPES = {"scene": "environment", "narrative": "atmosphere"}
+VISUAL_TYPE_ALIASES = {
+    **LEGACY_VISUAL_TYPES,
+    "performance": "performance",
+    "atmosphere": "atmosphere",
+    "environment": "environment",
+    "人物演唱": "performance",
+    "人物口播": "performance",
+    "人物表演": "performance",
+    "人物剧情": "atmosphere",
+    "人物剧情（不演唱）": "atmosphere",
+    "人物氛围表演": "atmosphere",
+    "空镜": "environment",
+    "空镜环境": "environment",
+}
+
+
+def normalize_visual_type(value, default=None):
+    """Resolve saved/UI aliases to one valid visual type.
+
+    Older projects store ``scene``/``narrative``. A browser <select> with no
+    matching option silently submits an empty string, so callers must treat
+    blank/unknown values as "keep the previous type" rather than as a new
+    invalid type.
+    """
+    key = str(value or "").strip().lower()
+    return VISUAL_TYPE_ALIASES.get(key, default)
 
 
 H3LV_CAMERA_FIELDS = ("镜头方案", "表演节奏")
@@ -1409,6 +1490,8 @@ def decorate(plan, regenerate_prompts=True):
         context = segment_audio_context(plan, row)
         row.update(audio_role=context["role"], audio_section=context["section"],
                    audio_role_reason=context["reason"])
+        if row.get("visual_type") in LEGACY_VISUAL_TYPES:
+            row["visual_type"] = LEGACY_VISUAL_TYPES[row["visual_type"]]
         if not row.get("visual_type"):
             row["visual_type"] = ("atmosphere"
                                   if plan["mode"] == "singing" and context["role"] == "instrumental"
@@ -1494,6 +1577,10 @@ def request_regeneration(row, reason):
 
 
 def edit_plan(plan, submitted, directory=None, reference_default_count=UNSET, materials=UNSET, split_time=UNSET, remove_cut=UNSET):
+    for row in plan.get("segments", []):
+        normalized = normalize_visual_type(row.get("visual_type"), "performance")
+        if row.get("visual_type") != normalized:
+            row["visual_type"] = normalized
     if remove_cut is not UNSET:
         if split_time is not UNSET:
             raise ValueError('不能同时新增和删除切点。')
@@ -1585,7 +1672,11 @@ def edit_plan(plan, submitted, directory=None, reference_default_count=UNSET, ma
         if changed and not 0 < (end-previous)/sr <= min(15., float(plan['max_seconds'])):
             raise ValueError(f'调整切点后第{i+1}段须大于0且不超过{min(15., float(plan["max_seconds"])):g}秒。')
         prompt = str(update["prompt"])
-        if not changed:
+        # Only validate briefs the user actually edited. Old projects can carry
+        # hand-written two-field briefs that predate the six-field director
+        # format; re-validating them when adding/removing a cut would block every
+        # timeline edit for reasons unrelated to the cut.
+        if not changed and prompt != row.get("prompt", ""):
             validate_segment_brief(prompt)
         if prompt != row.get("prompt", ""):
             row["brief_source"] = "automatic" if update.get("brief_source") == "automatic" else "user"
@@ -1602,9 +1693,11 @@ def edit_plan(plan, submitted, directory=None, reference_default_count=UNSET, ma
             row["refs"] = normalize_reference_names(update.get("refs"), directory)
         if plan.get('materials_version'):
             from .materials import effective
-            old_kind = row.get('visual_type', 'performance')
+            old_kind = normalize_visual_type(row.get('visual_type'), 'performance')
+            row['visual_type'] = old_kind
             row['reference_source'] = update.get('reference_source', row.get('reference_source', 'default'))
-            row['visual_type'] = update.get('visual_type', old_kind)
+            kind = normalize_visual_type(update.get('visual_type', old_kind), old_kind)
+            row['visual_type'] = kind
             effective(plan, row, directory)
             if old_kind != row['visual_type'] and not update.get('brief_matches_visual_type'):
                 row['prompt'] = ''

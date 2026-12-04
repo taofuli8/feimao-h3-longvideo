@@ -7,13 +7,21 @@ import uuid
 import numpy as np
 import soundfile as sf
 
-from ..core import LOCK, audio_file, inside, project_path, read_plan, write_plan, output_preview
+from ..core import (LOCK, audio_file, audit_asr_transcript, inside, lyric_lines, project_path,
+                    read_plan, state_file, write_plan, output_preview)
 from . import root
 from . import project, runner, overlap, prompts
 from .. import rh_credentials
+from ..nodes import run_asr
 from ..storage import comfy_output, final_file, project_plans
 
 WEB = Path(__file__).resolve().parents[1]/'web'
+
+
+def write_json_atomic(path, value):
+    temp = path.with_name(f".{path.name}-{uuid.uuid4().hex}.tmp")
+    temp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp.replace(path)
 
 
 def check_rh(data):
@@ -258,6 +266,69 @@ def register():
             result['plan']=public(result['plan'])
             return web.json_response(result)
         return await endpoint(request,action)
+
+    @routes.get('/fmh3talk/project/{pid}/subtitles')
+    async def subtitles(request):
+        async def action():
+            directory = project_path(root(), request.match_info['pid'])
+            path = state_file(directory, 'transcript.json')
+            value = {'phrases': [], 'protected_words': [], 'suspicious': [], 'model': ''}
+            if path.is_file():
+                try:
+                    transcript = json.loads(path.read_text(encoding='utf-8'))
+                    value = {**value, **lyric_lines(transcript), 'model': transcript.get('model') or ''}
+                except (OSError, ValueError, TypeError):
+                    pass
+            return web.json_response(value)
+        return await endpoint(request, action)
+
+    @routes.post('/fmh3talk/project/{pid}/recognize-subtitles')
+    async def recognize_subtitles(request):
+        async def action():
+            pid = request.match_info['pid']
+            plan = read_plan(root(), pid)
+            if plan.get('run_status') in ('running', 'pausing', 'stopping', 'merging'):
+                raise ValueError('生成任务运行中，请等待任务结束再识别字幕。')
+            directory = project_path(root(), pid)
+            duration = float(plan.get('duration') or 0)
+            sr = float(plan.get('sample_rate') or 0) or 24000.
+            if not duration and plan.get('segments'):
+                duration = float(plan['segments'][-1]['end_sample']) / sr
+            try:
+                payload = await request.json()
+            except Exception:
+                payload = {}
+            boundaries = [0.0] + [float(row['end_sample']) / sr for row in plan['segments']]
+            draft = payload.get('cuts') if isinstance(payload, dict) else None
+            if isinstance(draft, list) and draft:
+                # The panel sends internal cuts only; a full list may also end with the duration.
+                if len(draft) == len(plan['segments']) - 1:
+                    draft = [*draft, duration]
+                if len(draft) != len(plan['segments']):
+                    raise ValueError('草稿分段与已保存分段不一致，请先保存修改。')
+                previous = 0.0
+                boundaries = [0.0]
+                for item in draft:
+                    try:
+                        value = float(item)
+                    except (TypeError, ValueError):
+                        raise ValueError('草稿切点时间无效。') from None
+                    if not math.isfinite(value) or value <= previous or (duration and value > duration + 0.01):
+                        raise ValueError('草稿切点时间无效，请检查时间轴。')
+                    previous = value
+                    boundaries.append(min(value, duration) if duration else value)
+            transcript = await asyncio.to_thread(run_asr, directory, 'source.wav')
+            transcript = audit_asr_transcript(transcript, duration)
+            write_json_atomic(state_file(directory, 'transcript.json'), transcript)
+            lyrics = lyric_lines(transcript)
+            return web.json_response({
+                'phrases': lyrics['phrases'], 'protected_words': lyrics['protected_words'],
+                'suspicious': lyrics['suspicious'], 'model': transcript.get('model') or '',
+                'segment_texts': [
+                    ' / '.join(line['text'] for line in lyrics['phrases']
+                               if start <= (line['start'] + line['end']) / 2 < end)
+                    for start, end in zip(boundaries, boundaries[1:])]})
+        return await endpoint(request, action)
 
     @routes.post('/fmh3talk/project/{pid}/{action}')
     async def post(request):

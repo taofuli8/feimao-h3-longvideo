@@ -1,13 +1,13 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import {alignProjectNode} from './node_ui.js';
-import { materialEditor } from "./materials.js";
+import { materialEditor } from "./materials.js?v=reference-zoom-20261201";
 import { createTimeline, pcmWavePeaks, cutRange } from "./timeline.js";
 import { generationOutputs } from "./video_outputs.js";
 import { syncHiddenWidgetConnections } from "./widget_visibility.js";
-import {busy, progressText, canvasProgressText, seedText} from "./progress.js?v=seed-reroll-20261111";
+import {busy, progressText, canvasProgressText, seedText, attachReferenceZoom} from "./progress.js?v=reference-zoom-20261201";
 import {setTalkingStatus as setWorkflowProgress} from "./talking_progress.js";
-import {attachPictureMentionMenu} from "./picture_mentions.js";
+import {attachPictureMentionMenu} from "./picture_mentions.js?v=picture-token-clickfix-20261204";
 
 function canvasProgress(node, text) {
   if (!node || node.comfyClass !== 'FMH3LVUnified') return;
@@ -18,7 +18,7 @@ import { downloadErrorLog, reportUiError, withUiLogging, renderFailure, showAsrF
 if (!document.querySelector("link[data-fmh3lv-style], link[data-h3lv-style]")) {
   const link = document.createElement("link");
   link.rel = "stylesheet";
-  link.href = new URL("./h3lv.css", import.meta.url).href;
+  link.href = new URL("./h3lv.css?v=reference-zoom-20261201", import.meta.url).href;
   link.dataset.fmh3lvStyle = "1";
   document.head.append(link);
 }
@@ -42,6 +42,27 @@ function element(tag, text, parent, className) {
   if (className) node.className = className;
   if (parent) parent.append(node);
   return node;
+}
+
+const VISUAL_TYPE_ALIASES = {
+  scene: "environment",
+  narrative: "atmosphere",
+  performance: "performance",
+  atmosphere: "atmosphere",
+  environment: "environment",
+  "人物演唱": "performance",
+  "人物口播": "performance",
+  "人物表演": "performance",
+  "人物剧情": "atmosphere",
+  "人物剧情（不演唱）": "atmosphere",
+  "人物氛围表演": "atmosphere",
+  "空镜": "environment",
+  "空镜环境": "environment",
+};
+
+function normalizeVisualType(value, fallback = "performance") {
+  const key = String(value ?? "").trim().toLowerCase();
+  return VISUAL_TYPE_ALIASES[key] || fallback;
 }
 
 function actionButton(parent, label, action, className = "") {
@@ -714,6 +735,17 @@ async function openReview(owner) {
   const selectedAudio = element("audio", undefined, selectedBar);
   selectedAudio.controls = true;
   selectedAudio.preload = "metadata";
+  const lyricPanel = element("details", undefined, overview, "fmh3lv-lyrics-panel");
+  element("summary", "歌词时间轴 · 点击定位 / 右键加分割线", lyricPanel);
+  lyricPanel.open = true;
+  const lyricList = element("div", undefined, lyricPanel, "fmh3lv-lyric-list");
+  const lyricHint = element("p", "", lyricPanel, "fmh3lv-lyric-empty");
+  const lyricMenu = element("div", undefined, document.body, "fmh3lv-lyric-menu");
+  lyricMenu.hidden = true;
+  const beforeCutButton = element("button", undefined, lyricMenu, "fmh3lv-lyric-menu-item");
+  beforeCutButton.type = "button";
+  const afterCutButton = element("button", undefined, lyricMenu, "fmh3lv-lyric-menu-item");
+  afterCutButton.type = "button";
   const defaultMaterials = element("details", undefined, content, "fmh3lv-default-materials");
   let defaultEditor = null;
   const segmentsBody = element("section", undefined, content, "fmh3lv-segments");
@@ -801,6 +833,128 @@ async function openReview(owner) {
     if (refreshAudio) selectedAudio.src = selectedPreviewUrl(selected);
     canvas.drawTimeline?.();
   }
+  function analysisNoticeText() {
+    if (analysis?.available === false) return analysis.reason;
+    return `诊断：${analysis?.phrases?.length || 0} 个识别句段 · ${analysis?.sections?.length || 0} 个疑似无人声区 · `+
+      `${analysis?.rhythm?.tempo_bpm ? `约 ${analysis.rhythm.tempo_bpm} BPM（仅次级参考）` : "未取得稳定节拍参考"}`+
+      ` · 运镜：${plan?.mode === "speaking" ? "口播固定机位规则" : "唱歌动态规则"}`+
+      `${analysis?.legacy_notice ? ` · ${analysis.legacy_notice}` : ""}`;
+  }
+  let lyricMenuLine = null;
+  let splittingLyric = false;
+  function onLyricMenuPointerDown(event) {
+    if (!lyricMenu.hidden && !lyricMenu.contains(event.target)) closeLyricMenu();
+  }
+  function onLyricMenuKeyDown(event) {
+    if (event.key !== "Escape" || lyricMenu.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeLyricMenu();
+  }
+  function closeLyricMenu() {
+    lyricMenu.hidden = true;
+    lyricMenuLine = null;
+    document.removeEventListener("pointerdown", onLyricMenuPointerDown, true);
+    document.removeEventListener("keydown", onLyricMenuKeyDown, true);
+  }
+  function openLyricMenu(line, x, y) {
+    closeLyricMenu();
+    lyricMenuLine = line;
+    beforeCutButton.textContent = `增加前分割线 · ${Number(line.start).toFixed(2)}s`;
+    afterCutButton.textContent = `增加后分割线 · ${Number(line.end).toFixed(2)}s`;
+    lyricMenu.hidden = false;
+    const width = lyricMenu.offsetWidth || 210;
+    const height = lyricMenu.offsetHeight || 76;
+    lyricMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
+    lyricMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
+    document.addEventListener("pointerdown", onLyricMenuPointerDown, true);
+    document.addEventListener("keydown", onLyricMenuKeyDown, true);
+  }
+  async function splitAtLyricTime(side) {
+    const line = lyricMenuLine;
+    closeLyricMenu();
+    if (!line || splittingLyric) return;
+    splittingLyric = true;
+    try {
+      const time = Number(side === "before" ? line.start : line.end);
+      if (!plan || !rows.length || !Number.isFinite(time)) throw new Error("当前歌词没有有效时间，请重新识别歌词。");
+      if (time <= 0 || time >= Number(plan.duration)) {
+        throw new Error(`歌词时间 ${time.toFixed(2)}s 超出音频范围，不能在这里增加切点。`);
+      }
+      const index = rows.findIndex((row, i) => {
+        const start = i ? Number(rows[i-1].end.value) : 0;
+        return start < time && time < Number(row.end.value);
+      });
+      if (index < 0) {
+        throw new Error(`${time.toFixed(2)}s 与现有切点重合或超出范围，换一句歌词或先手动调整切点。`);
+      }
+      selected = index + 1;
+      await saveDraft(time);
+      await load();
+      const summary = projects.find(item => item.id === plan.id);
+      if (summary) summary.count = plan.segments.length;
+      populateProjects(plan.id);
+      toast("已按歌词增加切点", `${time.toFixed(2)}s 已拆分，已选中新段；请试听后点「保存并确认」。`, "success");
+    } catch (error) {
+      void reportUiError(error, {source:"h3lv", action:"歌词右键增加切点"});
+      await messageDialog({title:"增加切点失败", message:error.message || String(error), tone:"error"});
+    } finally {
+      splittingLyric = false;
+    }
+  }
+  beforeCutButton.onclick = () => { void splitAtLyricTime("before"); };
+  afterCutButton.onclick = () => { void splitAtLyricTime("after"); };
+  function locateLyric(line) {
+    if (!plan?.segments.length || !rows.length) return;
+    const middle = (Number(line.start) + Number(line.end)) / 2;
+    let index = 0;
+    for (let i = 0; i < rows.length; i += 1) {
+      const start = i === 0 ? 0 : Number(rows[i-1].end.value);
+      const end = Number(rows[i].end.value);
+      if (middle >= start && middle < end) { index = i; break; }
+      if (middle >= end) index = i;
+    }
+    updateSelected(index);
+    if (details[index]) details[index].open = true;
+    const start = index === 0 ? 0 : Number(rows[index-1].end.value);
+    const end = Number(rows[index].end.value);
+    const offset = Math.max(0, Math.min(Number(line.start) - start, Math.max(0, end - start - 0.05)));
+    const seek = () => {
+      try { selectedAudio.currentTime = offset; } catch (error) { return; }
+    };
+    if (selectedAudio.readyState >= 1) seek();
+    else selectedAudio.addEventListener("loadedmetadata", seek, {once:true});
+    lyricList.querySelectorAll(".fmh3lv-lyric-item").forEach(item => {
+      item.classList.toggle("is-active", item.dataset.time === `${line.start}-${line.end}`);
+    });
+  }
+  function renderLyrics() {
+    closeLyricMenu();
+    lyricList.replaceChildren();
+    const phrases = analysis?.phrases || [];
+    const suspicious = analysis?.suspicious || analysis?.asr_suspicions || [];
+    if (!phrases.length && !suspicious.length) {
+      lyricHint.textContent = "尚未识别歌词。点击顶部「识别歌词」为当前项目重新识别，不会改动已保存的切点。";
+      return;
+    }
+    lyricHint.textContent = `共 ${phrases.length} 句歌词`+
+      `${suspicious.length ? ` · ${suspicious.length} 句疑似幻觉单独列出` : ""}。点击一行定位并试听；右键可在句首或句尾增加分割线。`;
+    const addLine = (line, className) => {
+      const item = element("button", undefined, lyricList, `fmh3lv-lyric-item ${className}`.trim());
+      item.type = "button";
+      item.dataset.time = `${line.start}-${line.end}`;
+      element("span", `${Number(line.start).toFixed(2)}—${Number(line.end).toFixed(2)}s`,
+        item, "fmh3lv-lyric-time");
+      element("span", line.text, item, "fmh3lv-lyric-text");
+      item.onclick = () => locateLyric(line);
+      item.oncontextmenu = event => {
+        event.preventDefault();
+        openLyricMenu(line, event.clientX, event.clientY);
+      };
+    };
+    phrases.forEach(line => addLine(line, ""));
+    suspicious.forEach(line => addLine(line, "is-suspicious"));
+  }
   function refreshDraftDisplays() {
     rows.forEach((item, index) => {
       const start = index === 0 ? 0 : Number(rows[index-1].end.value);
@@ -883,7 +1037,7 @@ async function openReview(owner) {
         video.playsInline = true;
         video.src = outputPreviewUrl(row.video_preview);
       }
-      element("p", row.text || "未识别出文字，人声状态仍需试听确认。", inner, "fmh3lv-lyrics");
+      const lyricText = element("p", row.text || "未识别出文字，人声状态仍需试听确认。", inner, "fmh3lv-lyrics");
       if (row.asr_suspicious_text) {
         element("p", `疑似 ASR 识别幻觉，已忽略：${row.asr_suspicious_text}`,
           inner, "fmh3lv-lyrics fmh3lv-asr-suspicious");
@@ -918,7 +1072,7 @@ async function openReview(owner) {
           defaults:() => ({refs:defaultEditor.refs, note:defaultEditor.getNote()}), changed:markDirty,
           unified:true, shotRequest:row.shot_request, legacyIntent:row.shot_intent || '',
           expandContext: () => ({
-            visualType: visualTypeSelect ? visualTypeSelect.value : (row.visual_type || 'performance'),
+            visualType: normalizeVisualType(visualTypeSelect ? visualTypeSelect.value : row.visual_type, row.visual_type),
             audioRole: row.audio_role || '',
             brief: prompt.value,
             frames: row.generation_frames || 0,
@@ -953,6 +1107,7 @@ async function openReview(owner) {
           image.src = referencePreviewUrl(plan.id, name);
           image.alt = `第 ${position + 1} 张参考图`;
           image.loading = "lazy";
+          attachReferenceZoom(image, `图${position + 1}`);
           item.append(image);
           element("figcaption", `图${position + 1}`, item);
           const tools = element("div", undefined, item, "fmh3lv-reference-tools");
@@ -1034,7 +1189,7 @@ async function openReview(owner) {
           const option = element("option", label, visualTypeSelect);
           option.value = value;
         }
-        visualTypeSelect.value = row.visual_type || "performance";
+        visualTypeSelect.value = normalizeVisualType(row.visual_type, "performance");
         const sectionName = {intro:"前奏", interlude:"间奏", outro:"尾奏"}[row.audio_section];
         const audioHint = row.audio_role === "vocal" ? "检测到识别人声" :
           (row.audio_role === "instrumental" ? `疑似${sectionName || "无人声段"}` : "人声状态需试听确认");
@@ -1078,7 +1233,7 @@ async function openReview(owner) {
       finalPrompt.oninput = () => markDirty();
       attachPictureMentionMenu(finalPrompt, {
         projectId: plan.id,
-        names: () => rowRefs,
+        names: () => (materialControls?.currentNames?.() || rowRefs),
         token: position => `<Picture ${position}>`,
       });
       const materialSection = inner.querySelector(".fmh3lv-material-editor");
@@ -1091,7 +1246,7 @@ async function openReview(owner) {
         if (fold) inner.insertBefore(fold, directPrompt.nextSibling);
       }
       rows.push({end, prompt, finalPrompt, getBriefSource:()=>briefSource, note, materialControls, visualType:visualTypeSelect,
-        refs: rowRefs, renderRefs: renderReferences, duration, time,
+        refs: rowRefs, renderRefs: renderReferences, duration, time, lyrics:lyricText,
         generationFrames, editFrames, audio:segmentAudio});
       details.push(card);
       const resultControls = element("div", undefined, resultPanel || inner, "fmh3lv-result-controls");
@@ -1135,6 +1290,8 @@ async function openReview(owner) {
     if (!select.value) {
       status.textContent = "还没有分析项目，请先运行 H3 音频分析节点。";
       notice.textContent = "没有可审核的项目。";
+      analysis = null;
+      renderLyrics();
       return;
     }
     plan = await request(endpoint());
@@ -1210,12 +1367,9 @@ async function openReview(owner) {
       "开始 / 继续生成";
     runButton.disabled=busy(plan);
     runButton.dataset.busy=String(busy(plan));
-    notice.textContent = analysis.available === false ? analysis.reason :
-      `诊断：${analysis.phrases?.length || 0} 个识别句段 · ${analysis.sections?.length || 0} 个疑似无人声区 · `+
-      `${analysis.rhythm?.tempo_bpm ? `约 ${analysis.rhythm.tempo_bpm} BPM（仅次级参考）` : "未取得稳定节拍参考"}`+
-      ` · 运镜：${plan.mode === "speaking" ? "口播固定机位规则" : "唱歌动态规则"}`+
-      `${analysis.legacy_notice ? ` · ${analysis.legacy_notice}` : ""}`;
+    notice.textContent = analysisNoticeText();
     renderCards();
+    renderLyrics();
     segmentsBody.querySelectorAll('.segment-run').forEach(button=>{button.disabled=busy(plan);button.dataset.busy=String(busy(plan));});
     updateSelected(selected);
     if (details[selected]) details[selected].open = true;
@@ -1329,6 +1483,22 @@ async function openReview(owner) {
     await request(endpoint("/assemble"), {}); await load();
   });
   actionButton(controls, "刷新状态", load);
+  actionButton(controls, "识别歌词", async () => {
+    if (!plan) throw new Error("请先选择分析项目。");
+    if (busy(plan)) throw new Error("生成任务运行中，请等待任务结束再识别歌词。");
+    const result = await request(endpoint("/recognize-lyrics"), {
+      segments: rows.map(row => ({end: Number(row.end.value)})),
+    });
+    analysis = {...(analysis || {}), phrases:result.phrases || [],
+      protected_words:result.protected_words || [], suspicious:result.suspicious || []};
+    (result.segment_texts || []).forEach((text, index) => {
+      if (rows[index]?.lyrics) rows[index].lyrics.textContent =
+        text || "未识别出文字，人声状态仍需试听确认。";
+    });
+    notice.textContent = analysisNoticeText();
+    renderLyrics();
+    toast("歌词识别完成", `识别到 ${result.phrases?.length || 0} 句；点击歌词行可定位时间轴。`);
+  }, "lyrics");
   select.onchange = () => {
     selected = 0;
     load().catch(error => messageDialog({title: "项目加载失败", message: error.message, tone: "error"}));

@@ -87,7 +87,7 @@ test("long-video node exposes a non-serialized download widget without changing 
   const app = {registerExtension(value) {extension = value;}};
   const script = fs.readFileSync(new URL("../web/h3lv.js", import.meta.url), "utf8")
     .replace(/^import .*;\r?\n/gm, "")
-    .replace('new URL("./h3lv.css", import.meta.url).href', '"h3lv.css"');
+    .replace(/new URL\("\.\/h3lv\.css[^"]*", import\.meta\.url\)\.href/, '"h3lv.css"');
   vm.runInNewContext(script, {app, document: {querySelector: () => ({})},
     setTimeout: callback => callback(), downloadErrorLog: async () => {downloads++;},
     syncHiddenWidgetConnections:()=>{},alignProjectNode:()=>{},setTalkingStatus:()=>{}});
@@ -112,7 +112,7 @@ test("unrelated workflow queue errors are not collected by the plugin", async ()
     registerExtension(value) {extension = value;}, async queuePrompt() {throw failure;}};
   const script = fs.readFileSync(new URL("../web/h3lv.js", import.meta.url), "utf8")
     .replace(/^import .*;\r?\n/gm, "")
-    .replace('new URL("./h3lv.css", import.meta.url).href', '"h3lv.css"');
+    .replace(/new URL\("\.\/h3lv\.css[^"]*", import\.meta\.url\)\.href/, '"h3lv.css"');
   vm.runInNewContext(script, {app, api: {addEventListener() {}},
     document: {querySelector: () => ({})}, withUiLogging() {wrapped++;}});
   await extension.setup();

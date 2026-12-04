@@ -129,6 +129,39 @@
 }
 .fmh3lv-lyrics { margin: 0 0 8px; color: #f0f3f7; }
 .fmh3lv-lyrics.fmh3lv-asr-suspicious { color: #ffbf7a; }
+.fmh3lv-lyrics-panel { margin-top: 10px; }
+.fmh3lv-lyrics-panel > summary { cursor: pointer; color: #cbd7e6; font-size: 13px; }
+.fmh3lv-lyric-list { display: grid; gap: 4px; max-height: 218px; overflow-y: auto; }
+.fmh3lv-lyric-item {
+  display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left;
+  padding: 6px 9px; border: 1px solid #3a4350; border-radius: 6px;
+  background: #252b34; color: #e6ecf5; font: inherit; cursor: pointer;
+}
+.fmh3lv-lyric-item:hover { border-color: #75bbfa; background: #2b3644; }
+.fmh3lv-lyric-item.is-active { border-color: #4f9fe8; background: #203b55; }
+.fmh3lv-lyric-item.is-suspicious { color: #ffbf7a; }
+.fmh3lv-lyric-time { flex: 0 0 106px; color: #9fb0c4; font-size: 12px; font-variant-numeric: tabular-nums; }
+.fmh3lv-lyric-text { flex: 1; }
+.fmh3lv-lyric-empty { margin: 7px 0 2px; color: #aeb9c8; font-size: 12px; }
+.fmh3lv-lyric-menu {
+  position: fixed; z-index: 10060; display: grid; gap: 3px; min-width: 200px;
+  padding: 5px; border: 1px solid #536173; border-radius: 7px;
+  background: #151a22; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+}
+.fmh3lv-lyric-menu[hidden] { display: none; }
+.fmh3lv-lyric-menu-item {
+  padding: 7px 9px; border: 0; border-radius: 5px; background: transparent;
+  color: #edf1f7; font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+  white-space: nowrap;
+}
+.fmh3lv-lyric-menu-item:hover, .fmh3lv-lyric-menu-item:focus-visible { background: #30294d; color: #fff; }
+.fmh3lv-cut-menu {
+  position: fixed; z-index: 10060; display: grid; gap: 3px; min-width: 190px;
+  padding: 5px; border: 1px solid #536173; border-radius: 7px;
+  background: #151a22; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+}
+.fmh3lv-cut-menu[hidden] { display: none; }
+.fmh3lv-lyric-menu-item.is-danger { color: #ffc9cc; }
 .fmh3lv-warnings { margin: 6px 0 10px; padding-left: 22px; color: #ffbf7a; }
 .fmh3lv-metrics { margin: 9px 0; color: #aeb8c6; }
 .fmh3lv-audio-label { margin: 10px 0 5px; color: #aeb8c6; font-size: 12px; }
@@ -368,3 +401,29 @@
 .fmh3lv-project-settings summary { cursor: pointer; color: #b9c4d2; }
 .fmh3lv-project-settings p { white-space: pre-line; overflow-wrap: anywhere; }
 .fmh3lv-project-settings input, .fmh3lv-project-settings select { padding: 6px 9px; border: 1px solid #566274; border-radius: 6px; background: #11151c; color: #edf1f7; }
+
+/* 参考图双击放大查看（MV / 口播核心节点共用） */
+.fmh3lv-reference-item img, .fmh3talk-reference-body img { cursor: zoom-in; }
+.fmh3lv-image-zoom {
+  position: fixed; inset: 0; z-index: 2147483000;
+  display: flex; align-items: center; justify-content: center;
+  padding: 4vh 4vw; box-sizing: border-box;
+  background: rgba(5, 8, 12, .88);
+}
+.fmh3lv-image-zoom-figure {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px;
+  max-width: 100%; margin: 0;
+}
+.fmh3lv-image-zoom-figure img {
+  max-width: 92vw; max-height: 82vh; object-fit: contain;
+  border-radius: 8px; background: #080a0e;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, .6);
+}
+.fmh3lv-image-zoom-figure figcaption { color: #d8ecff; font-size: 13px; text-align: center; }
+.fmh3lv-image-zoom-close {
+  position: absolute; top: -14px; right: -14px;
+  width: 34px; height: 34px; border: 1px solid #8b97a8; border-radius: 50%;
+  background: #252c35; color: #f2f6fb; font-size: 22px; line-height: 1; cursor: pointer;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .45);
+}
+.fmh3lv-image-zoom-close:hover { border-color: #b9c4d2; background: #333d49; }

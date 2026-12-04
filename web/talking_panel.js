@@ -1,7 +1,7 @@
 import {createTimeline, alignAnchoredCuts} from "./timeline.js?v=anchor-cuts-20261106";
 import {talkingStatus} from './talking_status.js?v=segments-20261027';
 import {syncWorkflowStatus} from './talking_progress.js?v=progress-20261028c';
-import {seedText} from './progress.js?v=seed-reroll-20261111';
+import {seedText, attachReferenceZoom} from './progress.js?v=reference-zoom-20261201';
 
 if (document.getElementById("timeline") && location.pathname.includes("/fmh3talk/project/")) {
   const pid = location.pathname.match(/project\/([0-9a-f]{32})\//)?.[1];
@@ -14,7 +14,9 @@ if (document.getElementById("timeline") && location.pathname.includes("/fmh3talk
   let cutNotice='',closing=false;
   let referenceState='unchecked';
   let actionRevision=0;
+  let subtitles={phrases:[],suspicious:[],protected_words:[],model:''},subtitleLine=null,recognizing=false;
   window.h3talkHasUnsavedChanges=()=>dirty || promptDirty;
+  window.h3talkDiscardChanges=()=>{dirty=false;promptDirty=false;promptEdits.clear();};
   async function closePanel(close) {
     if(pending){
       if(window.frameElement?.__h3talkCancelReference?.()){close.__h3talkOriginalClose?.();return;}
@@ -58,7 +60,15 @@ if (document.getElementById("timeline") && location.pathname.includes("/fmh3talk
     if(close && select) {
       close.__h3talkOriginalClose ??= close.onclick;select.__h3talkOriginalChange ??= select.onchange;
       close.onclick=()=>closePanel(close);
-      select.onchange=()=>{if(window.h3talkHasUnsavedChanges()){select.value=pid;fail(new Error('请先保存或撤销修改，再切换项目。'));return;}select.__h3talkOriginalChange?.();};
+      select.onchange=async()=>{
+        if(window.h3talkHasUnsavedChanges()) {
+          const confirm=window.parent?.comfyAPI?.app?.app?.h3lvConfirmDialog;
+          const options={title:'放弃未保存的修改并切换项目？',message:'只放弃当前面板尚未保存的切点和提示词修改。已保存项目、视频和正在运行的任务不受影响。',confirmText:'放弃修改并切换',confirmClass:'stop',tone:'warning'};
+          if(confirm?!await confirm(options):!window.confirm(options.message)){select.value=pid;return;}
+          window.h3talkDiscardChanges?.();
+        }
+        select.__h3talkOriginalChange?.();
+      };
     }
     frame.removeAttribute('style');frame.className='fmh3talk-host-frame';
     document.body.classList.add('fmh3talk-framed');
@@ -116,6 +126,97 @@ if (document.getElementById("timeline") && location.pathname.includes("/fmh3talk
     selected=index;
     rows.forEach((row,i)=>{row.card.open=i===index;if(i!==index){row.video?.pause();row.clipAudio?.pause();}});
     refreshTimes();timeline?.drawTimeline();
+  }
+  function closeSubtitleMenu() {
+    $('subtitle-menu')?.remove();
+    subtitleLine=null;
+    document.removeEventListener('pointerdown',onSubtitleMenuPointerDown,true);
+    document.removeEventListener('keydown',onSubtitleMenuKeyDown,true);
+  }
+  function onSubtitleMenuPointerDown(event) {
+    const menu=$('subtitle-menu');
+    if(menu && !menu.contains(event.target))closeSubtitleMenu();
+  }
+  function onSubtitleMenuKeyDown(event) {
+    if(event.key!=='Escape' || !$('subtitle-menu'))return;
+    event.preventDefault();event.stopPropagation();closeSubtitleMenu();
+  }
+  function openSubtitleMenu(line,x,y) {
+    closeSubtitleMenu();subtitleLine=line;
+    const menu=element('div',undefined,document.body,'fmh3lv-lyric-menu');menu.id='subtitle-menu';
+    const before=element('button',`增加前分割线 · ${Number(line.start).toFixed(2)}s`,menu,'fmh3lv-lyric-menu-item');
+    const after=element('button',`增加后分割线 · ${Number(line.end).toFixed(2)}s`,menu,'fmh3lv-lyric-menu-item');
+    before.type='button';after.type='button';
+    before.onclick=()=>{void splitAtSubtitle('before');};after.onclick=()=>{void splitAtSubtitle('after');};
+    const width=menu.offsetWidth || 210,height=menu.offsetHeight || 76;
+    menu.style.left=`${Math.max(8,Math.min(x,window.innerWidth-width-8))}px`;
+    menu.style.top=`${Math.max(8,Math.min(y,window.innerHeight-height-8))}px`;
+    document.addEventListener('pointerdown',onSubtitleMenuPointerDown,true);
+    document.addEventListener('keydown',onSubtitleMenuKeyDown,true);
+  }
+  async function splitAtSubtitle(side) {
+    const line=subtitleLine;closeSubtitleMenu();
+    if(!line || !rows.length || cutBlocked())return;
+    const time=Number(side==='before'?line.start:line.end);
+    if(!Number.isFinite(time) || time<=0 || time>=Number(plan.duration)){
+      fail(new Error(`字幕时间 ${Number(time).toFixed(2)}s 超出音频范围，不能在这里增加切点。`));return;
+    }
+    const index=rows.findIndex((row,i)=>{
+      const start=i?Number(rows[i-1].end.value):0;
+      return start<time && time<Number(row.end.value);
+    });
+    if(index<0){fail(new Error(`${time.toFixed(2)}s 与现有切点重合或超出范围，换一句字幕或先手动调整切点。`));return;}
+    try {
+      splitAt(time);
+      actionError='';apply(plan);
+      selectedWindow(Math.min(index+1,rows.length-1));
+      const area=$('subtitle-hint');if(area)area.textContent=`已按字幕在 ${time.toFixed(2)}s 增加切点，请试听后点「保存并确认」。`;
+    } catch(error){fail(error);}
+  }
+  function locateSubtitle(line) {
+    if(!rows.length)return;
+    const middle=(Number(line.start)+Number(line.end))/2;
+    let index=0;
+    for(let i=0;i<rows.length;i++) {
+      const start=i?Number(rows[i-1].end.value):0,end=Number(rows[i].end.value);
+      if(middle>=start && middle<end){index=i;break;}
+      if(middle>=end)index=i;
+    }
+    selectedWindow(index);
+    const start=index?Number(rows[index-1].end.value):0,end=Number(rows[index].end.value);
+    const offset=Math.max(0,Math.min(Number(line.start)-start,Math.max(0,end-start-0.05)));
+    const seek=()=>{try{$('audio').currentTime=offset;}catch{}};
+    if($('audio').readyState>=1)seek();else $('audio').addEventListener('loadedmetadata',seek,{once:true});
+    $('subtitle-list').querySelectorAll('.fmh3lv-lyric-item').forEach(item=>{
+      item.classList.toggle('is-active',item.dataset.time===`${line.start}-${line.end}`);
+    });
+  }
+  function renderSubtitles() {
+    closeSubtitleMenu();
+    const list=$('subtitle-list'),hint=$('subtitle-hint');
+    if(!list || !hint)return;
+    list.replaceChildren();
+    const phrases=subtitles.phrases||[],suspicious=subtitles.suspicious||[];
+    if(!phrases.length && !suspicious.length){
+      hint.textContent='尚未识别字幕。点击顶部「识别口播字幕」，可按每句时间定位并加分割线；不会改动已保存的切点。';
+      return;
+    }
+    hint.textContent=`共 ${phrases.length} 句字幕`+
+      `${suspicious.length?` · ${suspicious.length} 句疑似识别异常单独列出`:""}。点击一行定位试听；右键可在句首或句尾增加分割线。`;
+    const addLine=(line,className)=>{
+      const item=element('button',undefined,list,`fmh3lv-lyric-item ${className}`.trim());
+      item.type='button';item.dataset.time=`${line.start}-${line.end}`;
+      element('span',`${Number(line.start).toFixed(2)}—${Number(line.end).toFixed(2)}s`,item,'fmh3lv-lyric-time');
+      element('span',line.text,item,'fmh3lv-lyric-text');
+      item.onclick=()=>locateSubtitle(line);
+      item.oncontextmenu=event=>{event.preventDefault();openSubtitleMenu(line,event.clientX,event.clientY);};
+    };
+    phrases.forEach(line=>addLine(line,''));
+    suspicious.forEach(line=>addLine(line,'is-suspicious'));
+  }
+  async function loadSubtitles() {
+    try{const value=await request('subtitles');subtitles={...subtitles,...value};renderSubtitles();}
+    catch(error){fail(error);}
   }
   function editPrompt(index,text) {
     const row=rows[index],prior=promptEdits.get(index);
@@ -340,6 +441,7 @@ if (document.getElementById("timeline") && location.pathname.includes("/fmh3talk
     } catch(error){fail(error);}finally{pending=false;apply(plan);}
   }
   $('audio').src=base+'/file/audio';$('reference').src=base+'/file/reference';
+  attachReferenceZoom($('reference'),'本次实际使用的参考图');attachReferenceZoom($('mask'),'人物活动遮罩');
   $('approve').onclick=saveCuts;
   $('reset-cuts').onclick=()=>{dirty=false;actionError='';apply(plan,true);};
   $('sync-reference').onclick=()=>syncReferenceForRun();
@@ -351,7 +453,21 @@ if (document.getElementById("timeline") && location.pathname.includes("/fmh3talk
   };$('assemble').onclick=()=>perform('assemble');$('restore').onclick=()=>perform('restore');
   $('reveal-final').onclick=async()=>{try{const value=await request('reveal-final',{});$('final-path').textContent=value.path;}catch(error){fail(error);}};
   $('recover').onclick=()=>perform('recover',{index:Number($('recover-index').value)-1,task_id:$('recover-id').value});
-  $('refresh').onclick=async()=>{await refresh();await loadPrompts();};
+  $('refresh').onclick=async()=>{await refresh();await loadPrompts();await loadSubtitles();};
+  $('recognize-subtitles').onclick=async()=>{
+    if(recognizing)return;
+    recognizing=true;$('recognize-subtitles').disabled=true;
+    const notice=$('subtitle-hint');notice.textContent='正在识别口播字幕，请稍候…';
+    try {
+      const value=await request('recognize-subtitles',{cuts:draftEnds()});
+      subtitles={phrases:value.phrases||[],suspicious:value.suspicious||[],
+        protected_words:value.protected_words||[],model:value.model||''};
+      renderSubtitles();
+      notice.textContent=`识别完成：${subtitles.phrases.length} 句字幕`+
+        `${subtitles.suspicious.length?` · ${subtitles.suspicious.length} 句疑似异常单独列出`:""}。点击一行可定位并试听。`;
+    } catch(error){fail(error);notice.textContent=`识别失败：${error.message || error}`;}
+    finally{recognizing=false;$('recognize-subtitles').disabled=false;}
+  };
   try {
     if(!document.querySelector('.fmh3talk-page') || !document.querySelector('#reset-cuts')){const fresh=new URL(location.href);fresh.searchParams.set('ui','segments-20261027');location.replace(fresh);throw new Error('正在加载新版口播面板…');}
     syncHost();
@@ -361,7 +477,7 @@ if (document.getElementById("timeline") && location.pathname.includes("/fmh3talk
     timeline=createTimeline($('timeline'),()=>({plan:{...plan,max_seconds:anchored()?345/24:independent()?15:plan.max_seconds,controller_active:cutBlocked(),segments:rows.map(()=>({}))},rows,selected,analysis,singleTrack:true,anchorCuts:anchored()}),index=>selectedWindow(index),moveCut,()=>{},async(start,end,signal)=>{
       const response=await fetch(base+`/waveform?start=${start}&end=${end}`,{signal});if(!response.ok)throw new Error('局部波形加载失败');return (await response.json()).waveform;
     },splitAt,removeCut);
-    apply(plan,true);await loadPrompts();
-    const timer=setInterval(refresh,2500);window.addEventListener('pagehide',()=>{clearInterval(timer);timeline.disposeTimeline();});
+    apply(plan,true);await loadPrompts();await loadSubtitles();
+    const timer=setInterval(refresh,2500);window.addEventListener('pagehide',()=>{clearInterval(timer);closeSubtitleMenu();timeline.disposeTimeline();});
   }catch(error){fail(error);}
 }
