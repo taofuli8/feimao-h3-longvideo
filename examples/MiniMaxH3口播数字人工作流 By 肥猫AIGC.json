@@ -68,11 +68,11 @@
         }
       },
       "widgets_values": [
-        "女-平和、冷静、师太.wav",
+        "",
         ""
       ],
       "widgets_values_named": {
-        "audio": "女-平和、冷静、师太.wav",
+        "audio": "",
         "upload": ""
       }
     },
@@ -135,14 +135,14 @@
           "version": "8.0.1",
           "input_ue_unconnectable": {}
         },
-        "guhaiImageValue": "Qwen_image_2.1_00002.png"
+        "guhaiImageValue": ""
       },
       "widgets_values": [
-        "Qwen_image_2.1_00002.png",
+        "",
         "image"
       ],
       "widgets_values_named": {
-        "image": "Qwen_image_2.1_00002.png",
+        "image": "",
         "upload": "image"
       }
     },

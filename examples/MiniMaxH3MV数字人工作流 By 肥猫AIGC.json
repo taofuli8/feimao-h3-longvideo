@@ -72,11 +72,11 @@
         }
       },
       "widgets_values": [
-        "有一种遗憾叫我们（片段）.wav",
+        "",
         null
       ],
       "widgets_values_named": {
-        "audio": "有一种遗憾叫我们（片段）.wav",
+        "audio": "",
         "upload": null
       },
       "textcolor": "#000000",
@@ -516,7 +516,7 @@
           "rh_region": true,
           "rh_instance_type": true
         },
-        "fmh3lv_project": "2917a735dce34f2b9b72bd5a4ada7453"
+        "fmh3lv_project": ""
       },
       "widgets_values": [
         "singing",
@@ -526,7 +526,7 @@
         "",
         "auto",
         "本地规则",
-        "2917a735dce34f2b9b72bd5a4ada7453",
+        "",
         0,
         "16:9 (Widescreen)",
         1,
@@ -545,7 +545,7 @@
         "asr_model": "",
         "asr_device": "auto",
         "director_mode": "本地规则",
-        "project_id": "2917a735dce34f2b9b72bd5a4ada7453",
+        "project_id": "",
         "segment_index": 0,
         "aspect_ratio": "16:9 (Widescreen)",
         "megapixels": 1,

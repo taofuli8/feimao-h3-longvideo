@@ -9,6 +9,13 @@ import {busy, progressText, canvasProgressText, seedText, attachReferenceZoom} f
 import {setTalkingStatus as setWorkflowProgress} from "./talking_progress.js";
 import {attachPictureMentionMenu} from "./picture_mentions.js?v=picture-token-clickfix-20261204";
 
+function inputMediaValue(owner, inputName, widgetName) {
+  const linkId = owner.inputs?.find(input => input.name === inputName)?.link;
+  const link = linkId == null ? null : app.graph?.links?.[linkId];
+  const source = link ? app.graph.getNodeById(link.origin_id) : null;
+  return String(source?.widgets?.find(widget => widget.name === widgetName)?.value ?? "").trim();
+}
+
 function canvasProgress(node, text) {
   if (!node || node.comfyClass !== 'FMH3LVUnified') return;
   setWorkflowProgress(node,text);
@@ -368,6 +375,9 @@ async function checkRunningHub() {
 async function analyzeOnly(owner) {
   if (owner.widgets?.find(item => item.name === "mode")?.value === "speaking") {
     throw new Error("此旧工作流使用口播模式。请改用 MiniMax H3 · Talking Avatar；原项目和视频保留。");
+  }
+  if (!inputMediaValue(owner, "audio", "audio")) {
+    throw new Error("请先在 LoadAudio 节点上传你自己的音频，再点「重新分析并分段」或「打开分段与生成控制」。分享包不含演示音频。");
   }
   const snapshot = await app.graphToPrompt();
   const promptNode = snapshot.output?.[String(owner.id)];

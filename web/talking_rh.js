@@ -9,6 +9,12 @@ import {referenceCaptureId,referenceBranch,captureReference} from './reference_s
 
 const projectId=node=>node.widgets?.find(w=>w.name==='project_id')?.value;
 const validId=id=>/^[0-9a-f]{32}$/.test(id || '');
+function inputMediaValue(owner,inputName,widgetName) {
+  const linkId=owner.inputs?.find(input=>input.name===inputName)?.link;
+  const link=linkId==null?null:app.graph?.links?.[linkId];
+  const source=link?app.graph.getNodeById(link.origin_id):null;
+  return String(source?.widgets?.find(widget=>widget.name===widgetName)?.value??'').trim();
+}
 async function request(path,body) {
   const response=await api.fetchApi(path,body===undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const result=await response.json();
@@ -98,6 +104,8 @@ async function checkRH(node) {
 }
 async function analyze(node,{ask=true}={}) {
   if(node.__talkingPreparing)throw new Error('正在准备分段，请等待节点执行完成。');
+  if(!inputMediaValue(node,'audio','audio')||!inputMediaValue(node,'reference_image','image'))
+    throw new Error('请先在 LoadAudio 上传音频、在 LoadImage 上传参考图，再点「重新分析并分段」或「打开分段与生成控制」。分享包不含演示素材。');
   const plan=await currentProject(node);
   if(plan?.controller_active)throw new Error('当前项目仍在生成，请等待完成或暂停后再重新分析。');
   if(ask && app.h3lvConfirmDialog && !await app.h3lvConfirmDialog({title:'重新分析并分段？',
